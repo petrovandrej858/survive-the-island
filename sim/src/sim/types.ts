@@ -45,6 +45,7 @@ export interface Character {
   needs: Needs;
   inventory: Inventory;
   pos: Vec;           // tile coords (float)
+  prev?: Vec;         // position one game minute ago, for smooth rendering
   facing: 1 | -1;
   plan: Plan | null;
   activity: string;   // human readable

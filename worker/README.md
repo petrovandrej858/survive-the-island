@@ -1,8 +1,11 @@
-# THE ISLAND: vote server
+# THE ISLAND: server
+
+Runs the one shared island and the global votes.
 
 A Cloudflare Worker + D1 database for real global votes. Rounds follow real time (30 minutes), so every visitor sees the same three options. Until this is deployed, the game uses simulated votes and says so.
 
 ## Endpoints
+- `GET /api/world` returns the shared island's state plus the clock anchor browsers predict from. A cron trigger advances the island every minute (at most 360 game minutes per run), applies the closed vote round and prepares the next round's options from the island's state.
 - `GET /api/round` returns the current round, its options, live tallies and the end time.
 - `GET /api/result?round=N` returns the winner of a finished round. Ties go to the first option.
 - `POST /api/vote` takes `{ round, option, voter }`. Sending it again with another option changes the vote.

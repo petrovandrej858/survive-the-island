@@ -6,7 +6,8 @@ export const sound = { on: false };
 
 let ctx: AudioContext | null = null;
 let master: GainNode, rain: GainNode, noise: AudioBuffer;
-let lastSeen: unknown; // newest log entry already handled
+let lastSeen = ''; // newest log entry already handled
+const key = (l?: { t: number; text: string }) => (l ? `${l.t}|${l.text}` : '');
 
 function init() {
   ctx = new AudioContext();
@@ -25,7 +26,7 @@ function init() {
   rain = ctx.createGain(); rain.gain.value = 0;
   loop(filter('highpass', 1400)).connect(rain).connect(master);
 
-  lastSeen = app.sim.log.at(-1);
+  lastSeen = key(app.sim.log.at(-1));
   setInterval(tick, 100);
 }
 
@@ -57,12 +58,12 @@ function chime(notes: number[], vol = 0.12) {
 
 function tick() {
   const s = app.sim;
-  if (!sound.on || s.paused) { lastSeen = s.log.at(-1); return; }
+  if (!sound.on || s.paused) { lastSeen = key(s.log.at(-1)); return; }
   rain.gain.setTargetAtTime(s.hasEvent('storm') ? 0.18 : 0, ctx!.currentTime, 0.8);
   if (s.fireLit && s.isNight && Math.random() < 0.25) crackle();
-  // the log is capped, so find new entries by identity, not by length
-  const fresh = s.log.slice(s.log.indexOf(lastSeen as never) + 1);
-  lastSeen = s.log.at(-1);
+  // match by content: the log is capped, and a sync from the server replaces every entry object
+  const fresh = s.log.slice(s.log.findLastIndex(l => key(l) === lastSeen) + 1);
+  lastSeen = key(s.log.at(-1));
   const kinds = new Set(fresh.slice(-3).map(l => l.kind));
   if (kinds.has('event') || kinds.has('vote')) chime([523, 659, 784]);
   else if (kinds.has('warn')) chime([330, 262], 0.1);

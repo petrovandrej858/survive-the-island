@@ -29,6 +29,15 @@ export function App() {
     return () => removeEventListener('keydown', onKey);
   }, []);
 
+  if (!app.ready) return (
+    <div className="fixed inset-0 grid place-items-center bg-ink text-center">
+      <div>
+        <h1 className="font-pixel text-3xl text-bone">THE ISLAND</h1>
+        <p className="mt-2 font-mono text-xs text-dim">{app.error || 'Sailing to the island…'}</p>
+      </div>
+    </div>
+  );
+
   return (
     <>
       <GameCanvas />

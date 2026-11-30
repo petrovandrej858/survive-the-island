@@ -12,6 +12,9 @@ export function DevPanel() {
   return (
     <div className="panel pointer-events-auto absolute left-4 top-[228px] flex w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-3 p-3 md:top-auto md:bottom-32">
       <div className="flex items-center justify-between"><span className="label">DEV · PRIVATE</span><button onClick={() => (app.dev = false)} className="text-dim" aria-label="Close dev panel">×</button></div>
+      {app.shared ? (
+        <p className="text-[11px] leading-snug text-dim">Shared island: only community votes change it, so speed and event controls are off. Open <a className="text-lagoon underline" href="?local&dev">?local&amp;dev</a> for a private sandbox.</p>
+      ) : (<>
       <Row label="SIM">
         <Btn on={s.paused} onClick={() => (s.paused = !s.paused)}>{s.paused ? 'Resume' : 'Pause'}</Btn>
         {[1, 2, 5, 10].map(x => <Btn key={x} on={s.speed === x} onClick={() => (s.speed = x)}>{x}x</Btn>)}
@@ -38,6 +41,7 @@ export function DevPanel() {
         <Btn onClick={() => { s.stock.food = 0; s.stock.wood = 0; s.stock.stone = 0; }}>Empty camp</Btn>
         <Btn onClick={() => s.chars.forEach(c => Object.assign(c.needs, { health: 100, hunger: 0, energy: 100, morale: 80 }))}>Refill needs</Btn>
       </Row>
+      </>)}
       {sel && (
         <div className="rounded-lg bg-white/[.03] p-2 font-mono text-[10px] leading-relaxed text-dim">
           {sel.name} @ {sel.pos.x.toFixed(1)},{sel.pos.y.toFixed(1)} · plan {sel.plan?.action ?? 'none'}/{sel.plan?.phase} · path {sel.plan?.path.length ?? 0} · work {sel.plan?.workLeft.toFixed(0)}

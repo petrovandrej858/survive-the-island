@@ -42,6 +42,7 @@ export class Simulation {
   events: WorldEvent[] = [];
   paused = false;
   speed = 1;
+  acc = 0; // fraction of the next game minute already elapsed
   rand: ReturnType<typeof rng>;
   brain: Brain = new RuleBrain();
   hooks: SimHook[] = [];
@@ -69,8 +70,15 @@ export class Simulation {
   // ---------- save / load ----------
   /** Plain JSON of the whole world. Functions, hooks and pending visual cues are not saved. */
   snapshot() {
-    const { brain: _b, hooks: _h, fx: _f, rand, paused: _p, speed: _s, explored, ...rest } = this;
+    const { brain: _b, hooks: _h, fx: _f, rand, paused: _p, speed: _s, acc: _a, explored, ...rest } = this;
     return { v: SAVE_VERSION, ...rest, explored: Array.from(explored), rngState: rand.state };
+  }
+  /** Load a saved world without generating a new island first (cheaper on the server). */
+  static fromSnapshot(d: ReturnType<Simulation['snapshot']>) {
+    const s = Object.create(Simulation.prototype) as Simulation;
+    Object.assign(s, { brain: new RuleBrain(), hooks: [], fx: [], paused: false, speed: 1, acc: 0 });
+    s.restore(d);
+    return s;
   }
   restore(d: ReturnType<Simulation['snapshot']>) {
     if (d?.v !== SAVE_VERSION) throw new Error('incompatible save');
@@ -92,13 +100,15 @@ export class Simulation {
   building(k: BuildingKind) { return this.buildings.find(b => b.kind === k)!; }
   built(k: BuildingKind) { return this.building(k).built; }
 
+  /** Whole-minute steps keep every copy of the world (server and browsers) identical; `acc` smooths rendering. */
   update(realMs: number) {
     if (this.paused) return;
-    let left = (Math.min(realMs, 250) / 1000) * GAME_MIN_PER_SEC * this.speed;
-    while (left > 0) { const dt = Math.min(1, left); this.step(dt); left -= dt; }
+    this.acc += (Math.min(realMs, 250) / 1000) * GAME_MIN_PER_SEC * this.speed;
+    while (this.acc >= 1) { this.step(1); this.acc -= 1; }
   }
 
   step(dt: number) {
+    for (const c of this.chars) c.prev = { ...c.pos };
     const before = this.minutes;
     this.minutes += dt;
     if (Math.floor(this.minutes / 60) !== Math.floor(before / 60)) {
