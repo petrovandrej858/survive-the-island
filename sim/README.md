@@ -1,12 +1,12 @@
 # THE ISLAND — Phase 1 prototype
 
-Five autonomous islanders on a procedurally generated isometric island. Lives at `/world/` next to the existing site.
+Five autonomous islanders on a procedurally generated isometric island. Served at the site root: `netlify.toml` publishes `world/`.
 
 ```
 npm install
 npm run dev      # local dev server
 npm test         # headless sim check: runs 5 in-game days
-npm run build    # type-check + build into ../world (commit that folder; Netlify serves it as-is)
+npm run build    # type-check + build into ../world (commit that folder; Netlify publishes it as-is)
 ```
 
 ## Layout
