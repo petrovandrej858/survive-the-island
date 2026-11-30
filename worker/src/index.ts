@@ -9,6 +9,7 @@
 import { GAME_MIN_PER_SEC, Simulation } from '../../sim/src/sim/simulation.ts';
 import { POOL, pickOptions, type Effect } from '../../sim/src/sim/pool.ts';
 import { rng } from '../../sim/src/sim/world.ts';
+import site from './site.gen.ts';
 
 export interface Env { DB: D1Database; ALLOWED_ORIGIN: string; IP_SALT?: string }
 
@@ -150,6 +151,11 @@ export default {
         .bind(round, voter, option, ip, Date.now()).run();
       return json({ round, tallies: await tallies(env.DB, round) });
     }
+
+    // the game itself: hashed asset names never change, so browsers may cache them for good
+    const file = req.method === 'GET' && site[url.pathname === '/' ? '/index.html' : url.pathname];
+    if (file) return new Response(file[1], { headers: { 'Content-Type': file[0],
+      'Cache-Control': url.pathname.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache' } });
 
     return json({ error: 'not found' }, 404);
   },

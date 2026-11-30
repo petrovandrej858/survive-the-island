@@ -1,6 +1,6 @@
 # THE ISLAND: server
 
-Runs the one shared island and the global votes.
+Runs the one shared island and the global votes, and serves the game itself at https://the-island-votes.the-island-game.workers.dev (the built `../world` is bundled into the Worker by `scripts/site.mjs` on every `npm run deploy`).
 
 A Cloudflare Worker + D1 database for real global votes. Rounds follow real time (30 minutes), so every visitor sees the same three options. Until this is deployed, the game uses simulated votes and says so.
 
