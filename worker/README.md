@@ -22,7 +22,7 @@ npm run db:remote                             # create the table
 npx wrangler secret put IP_SALT               # any random string
 npm run deploy                                # prints https://the-island-votes.<you>.workers.dev
 ```
-Then build the game against it and commit `world/`:
+Then build the game against it and commit `world/`. Live server: https://the-island-votes.the-island-game.workers.dev
 ```bash
 cd ../sim
 VITE_VOTE_API=https://the-island-votes.<you>.workers.dev npm run build
