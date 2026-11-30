@@ -64,6 +64,12 @@ export class VoteBoard {
     }
   }
 
+  snapshot() { return { roundIndex: this.roundIndex, round: this.round, tallies: this.tallies, results: this.results }; }
+  restore(d: ReturnType<VoteBoard['snapshot']>) {
+    this.results = d.results;
+    if (!this.live) Object.assign(this, { roundIndex: d.roundIndex, round: d.round, tallies: d.tallies });
+  }
+
   get roundKey() { return this.live ? `live:${this.liveRound}` : `${this.roundIndex}:${this.round.options.map(o => o.id).join(',')}`; }
   // live tallies already include this visitor's vote
   count(id: Effect) { return (this.tallies[id] ?? 0) + (!this.live && this.mine[this.roundKey] === id ? 1 : 0); }

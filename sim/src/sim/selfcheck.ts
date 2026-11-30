@@ -62,3 +62,17 @@ const sane = (sim: Simulation) => {
   console.log('votes ok', votes.results.map(r => r.winner).join(' | '));
   console.log(sim.chars.length, 'islanders', sim.stock);
 }
+
+// 4. Save / load: a restored world continues exactly like the original.
+{
+  const a = new Simulation(5);
+  a.trigger('stone'); a.trigger('expand'); a.trigger('newcomer'); a.trigger('shelter');
+  run(a, 2);
+  const b = new Simulation(99);
+  b.restore(JSON.parse(JSON.stringify(a.snapshot())));
+  run(a, 2); run(b, 2);
+  assert.deepEqual(b.snapshot(), a.snapshot(), 'restored world diverged');
+  assert.ok(b.chars.length === 6 && b.expansions === 1, 'restored newcomer + expansion');
+  assert.throws(() => b.restore({ v: 0 } as never), /incompatible/);
+  console.log('save ok', JSON.stringify(a.snapshot()).length, 'bytes');
+}

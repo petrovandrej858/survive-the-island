@@ -1,4 +1,5 @@
 import { app } from '../state.ts';
+import { sound, toggleSound } from '../audio.ts';
 import { BUILDINGS } from '../sim/simulation.ts';
 
 export function Hud() {
@@ -19,6 +20,7 @@ export function Hud() {
         <span><span className="label">MAPPED </span>{Math.round(s.exploredPct * 100)}%</span>
         {s.paused && <span className="rounded bg-coral/20 px-1.5 text-coral">PAUSED</span>}
         {s.speed > 1 && <span className="text-lagoon">{s.speed}x</span>}
+        <button onClick={toggleSound} aria-pressed={sound.on} className={`rounded border px-1.5 ${sound.on ? 'border-lagoon/50 text-lagoon' : 'border-line text-dim hover:text-bone'}`}>{sound.on ? 'SOUND ON' : 'SOUND OFF'}</button>
       </div>
       <div className="panel flex gap-4 px-4 py-2 font-mono text-xs">
         <Stock k="WOOD" v={s.stock.wood} c="text-ember" />

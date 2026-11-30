@@ -25,5 +25,8 @@ npm run build    # type-check + build into ../world (commit that folder; Netlify
 - Drag / wheel / pinch: move and zoom. Click an islander to inspect and follow.
 - `?dev` in the URL or the `` ` `` key: dev panel (pause, 1/2/5/10x, events, resources, inspection).
 - `C` cinematic camera, `H` hide interface (tap top-right corner on mobile to bring it back).
+- `R` reel mode: 9:16 frame with title and captions for vertical video (Esc to exit). Turns on the cinematic camera.
+- `M` or the SOUND button: synthesized ambient sound (waves, fire, rain, event chimes).
+- The island autosaves in the browser every in-game hour and when the tab closes. Dev panel → New island starts over.
 
 The dev panel is hidden, not protected: anyone can open it with `?dev`.
