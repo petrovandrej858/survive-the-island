@@ -3,10 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "wrangler dev",
+    "dev": "node scripts/site.mjs && wrangler dev",
     "db:local": "wrangler d1 execute the-island-votes --local --file=schema.sql",
     "db:remote": "wrangler d1 execute the-island-votes --remote --file=schema.sql",
-    "deploy": "wrangler deploy"
+    "deploy": "node scripts/site.mjs && wrangler deploy",
+    "site": "node scripts/site.mjs"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20250610.0",
