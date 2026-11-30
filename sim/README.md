@@ -15,7 +15,8 @@ npm run build    # type-check + build into ../world (commit that folder; Netlify
   - `characters.ts` the five islanders (traits, looks, goals)
   - `brain.ts` rule-based utility brain behind the `Brain` interface (swap in an LLM brain later; `memories` already recorded)
   - `simulation.ts` needs, actions, fog of war, events, log
-  - `votes.ts` mock vote rounds (simulated tallies + your vote in localStorage); replace with a Worker + D1 source later
+  - `votes.ts` vote rounds: simulated tallies by default; real shared votes when built with `VITE_VOTE_API` (see `../worker`)
+- Phase 2 mechanics: stone, buildings (shelter, workshop, dock, well), newcomers by boat, island expansion, drought, fever, campfire fuel
 - `src/game/` — Phaser 3: procedurally drawn pixel textures, isometric renderer, day/night, weather, camera
 - `src/ui/` — React + Tailwind: HUD, islanders/vote/log sidebar, dev panel
 - `src/state.ts` — shared state read by Phaser every frame and by React 4x a second

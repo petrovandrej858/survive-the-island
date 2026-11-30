@@ -9,7 +9,7 @@ export function DevPanel() {
   const s = app.sim;
   const sel = s.chars.find(c => c.id === app.selected);
   return (
-    <div className="panel pointer-events-auto absolute left-4 top-[178px] flex w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-3 p-3 md:top-auto md:bottom-32">
+    <div className="panel pointer-events-auto absolute left-4 top-[228px] flex w-[300px] max-w-[calc(100vw-2rem)] flex-col gap-3 p-3 md:top-auto md:bottom-32">
       <div className="flex items-center justify-between"><span className="label">DEV · PRIVATE</span><button onClick={() => (app.dev = false)} className="text-dim" aria-label="Close dev panel">×</button></div>
       <Row label="SIM">
         <Btn on={s.paused} onClick={() => (s.paused = !s.paused)}>{s.paused ? 'Resume' : 'Pause'}</Btn>

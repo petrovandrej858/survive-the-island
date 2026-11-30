@@ -59,6 +59,7 @@ export class Simulation {
     this.buildings.push({ kind: 'dock', spot: dock, progress: 0, built: false, wanted: false });
     for (const row of this.tiles) for (const t of row) if (isLand(t)) this.landCount++;
     this.chars = createCharacters(this.camp, this.rand);
+    this.milestone = 10; // no "% explored" lines for the starting clearing
     this.reveal(this.camp, 5);
     this.milestone = Math.floor(this.exploredPct * 10);
     this.say('Five strangers wake up on the beach of an unknown island.', 'event');
