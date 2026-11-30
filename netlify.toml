@@ -1,0 +1,8 @@
+# Only THE ISLAND remains: serve its build (sim/ -> world/) at the site root.
+[build]
+  publish = "world"
+
+[[redirects]]
+  from = "/world/*"
+  to = "/:splat"
+  status = 301
