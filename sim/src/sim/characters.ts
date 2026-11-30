@@ -23,6 +23,32 @@ export const SEEDS: Seed[] = [
     look: { skin: '#f0c8a0', hair: '#d46a2e', shirt: '#8c6bd6', pants: '#2f2f45' }, goals: ['Make the first tool', 'Figure out how the island works'] },
 ];
 
+/** Newcomers the community can vote onto the island, in arrival order. */
+export const CANDIDATES: Seed[] = [
+  { id: 'iris', name: 'Iris', role: 'Healer', personality: 'Calm and observant. Notices who is hurting before they say it.',
+    traits: { diligence: 0.7, curiosity: 0.4, sociability: 0.8, bravery: 0.5 },
+    look: { skin: '#b07850', hair: '#2b1b12', shirt: '#e4ece6', pants: '#3f5a55' }, goals: ['Keep everyone healthy', 'Find medicinal plants'] },
+  { id: 'sol', name: 'Sol', role: 'Storyteller', personality: 'Loud, funny, and remembers every story told around the fire.',
+    traits: { diligence: 0.35, curiosity: 0.6, sociability: 1, bravery: 0.6 },
+    look: { skin: '#e8b48a', hair: '#3a2a50', shirt: '#e2b33c', pants: '#5a3a2a' }, goals: ['Keep spirits high', "Write down the island's history"] },
+  { id: 'kai', name: 'Kai', role: 'Hunter', personality: 'A former sailor. Fearless at sea, and rarely talks about the past.',
+    traits: { diligence: 0.75, curiosity: 0.55, sociability: 0.35, bravery: 0.95 },
+    look: { skin: '#d9a57a', hair: '#c9a36b', shirt: '#2f5f8a', pants: '#2b2b2b' }, goals: ['Build a boat one day', 'Read the weather'] },
+];
+export const ALL_SEEDS = [...SEEDS, ...CANDIDATES];
+
+export function createCharacter(s: Seed, pos: { x: number; y: number }, rand: () => number, others: Character[]): Character {
+  const rel: Record<string, number> = {};
+  for (const o of others) { rel[o.id] = Math.round(20 + rand() * 15); o.relationships[s.id] = Math.round(20 + rand() * 15); }
+  return {
+    ...s,
+    needs: { health: 90, hunger: 45, energy: 60, morale: 60 },
+    inventory: { wood: 0, food: 0, stone: 0 },
+    pos: { ...pos }, facing: 1, plan: null, activity: 'Stepping off the boat', relationships: rel,
+    memories: ['Arrived on the island by boat.'], bubble: null,
+  };
+}
+
 export function createCharacters(camp: { x: number; y: number }, rand: () => number): Character[] {
   return SEEDS.map((s, i) => {
     const rel: Record<string, number> = {};
@@ -31,7 +57,7 @@ export function createCharacters(camp: { x: number; y: number }, rand: () => num
     return {
       ...s,
       needs: { health: 100, hunger: 20 + rand() * 20, energy: 70 + rand() * 25, morale: 55 + rand() * 20 },
-      inventory: { wood: 0, food: 0 },
+      inventory: { wood: 0, food: 0, stone: 0 },
       pos: { x: camp.x + Math.round(Math.cos(a) * 1.6), y: camp.y + Math.round(Math.sin(a) * 1.6) },
       facing: 1, plan: null, activity: 'Waking up on the beach', relationships: rel,
       memories: ['Woke up on an unknown island with four strangers.'], bubble: null,

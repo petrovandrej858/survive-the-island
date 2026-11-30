@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { app } from '../state.ts';
 import { game } from '../game/GameCanvas.tsx';
-import { SEEDS } from '../sim/characters.ts';
+import { ALL_SEEDS } from '../sim/characters.ts';
 import type { Character } from '../sim/types.ts';
 import { KIND } from './Hud.tsx';
 
@@ -45,7 +45,7 @@ function Portrait({ id, size = 36 }: { id: string; size?: number }) {
   if (!portraitCache[id] && game?.textures.exists(`c_${id}_0`)) {
     portraitCache[id] = (game.textures.get(`c_${id}_0`).getSourceImage() as HTMLCanvasElement).toDataURL();
   }
-  const shirt = SEEDS.find(s => s.id === id)!.look.shirt;
+  const shirt = ALL_SEEDS.find(s => s.id === id)!.look.shirt;
   return (
     <div className="grid shrink-0 place-items-center rounded-lg" style={{ width: size, height: size, background: `${shirt}26`, boxShadow: `inset 0 0 0 1px ${shirt}55` }}>
       {portraitCache[id] && <img src={portraitCache[id]} alt="" style={{ width: size * 0.6, imageRendering: 'pixelated' }} />}

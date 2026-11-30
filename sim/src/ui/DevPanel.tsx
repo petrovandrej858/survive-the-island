@@ -20,14 +20,20 @@ export function DevPanel() {
         <Btn onClick={() => s.trigger('crate')}>Crate</Btn>
         <Btn onClick={() => s.trigger('festival')}>Festival</Btn>
         <Btn onClick={() => s.trigger('explore_push')}>Explore</Btn>
-        <Btn onClick={() => s.trigger('shelter')}>Plan shelter</Btn>
+        <Btn onClick={() => s.trigger('drought')}>Drought</Btn>
+        <Btn onClick={() => s.trigger('sickness')}>Fever</Btn>
+        <Btn onClick={() => s.trigger('newcomer')}>Newcomer</Btn>
+        <Btn onClick={() => s.trigger('expand')}>Expand</Btn>
+        <Btn onClick={() => s.trigger('stone')}>Unlock stone</Btn>
+        <Btn onClick={() => s.buildings.forEach(b => b.wanted || s.trigger(b.kind))}>Plan all buildings</Btn>
         <Btn onClick={() => app.votes.resolve()}>Close vote</Btn>
         <Btn onClick={() => (s.minutes += 360)}>+6h</Btn>
       </Row>
       <Row label="RESOURCES">
         <Btn onClick={() => (s.stock.wood += 10)}>+10 wood</Btn>
         <Btn onClick={() => (s.stock.food += 10)}>+10 food</Btn>
-        <Btn onClick={() => { s.stock.food = 0; s.stock.wood = 0; }}>Empty camp</Btn>
+        <Btn onClick={() => (s.stock.stone += 10)}>+10 stone</Btn>
+        <Btn onClick={() => { s.stock.food = 0; s.stock.wood = 0; s.stock.stone = 0; }}>Empty camp</Btn>
         <Btn onClick={() => s.chars.forEach(c => Object.assign(c.needs, { health: 100, hunger: 0, energy: 100, morale: 80 }))}>Refill needs</Btn>
       </Row>
       {sel && (

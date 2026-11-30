@@ -1,11 +1,12 @@
 import Phaser from 'phaser';
 import { app } from '../state.ts';
 import { SIZE, isLand } from '../sim/world.ts';
-import type { Character, ResourceNode } from '../sim/types.ts';
+import type { BuildingKind, Character, ResourceNode, Tile } from '../sim/types.ts';
 import { SIDE, TH, TW, makeTextures } from './textures.ts';
 
 const iso = (x: number, y: number) => ({ x: (x - y) * (TW / 2), y: (x + y) * (TH / 2) });
 const OBJ = 100000; // objects sort above all tiles
+const variant = (x: number, y: number) => (((x * 7 + y * 13) % 3) + 3) % 3;
 
 // sky tint keyframes (hour -> multiply colour)
 const SKY: [number, number][] = [[0, 0x252c5c], [4.5, 0x2c3466], [6, 0xd99a8a], [7.5, 0xfff4e6], [12, 0xffffff],
@@ -21,22 +22,23 @@ function skyAt(h: number) {
 }
 
 interface CharView { c: Character; spr: Phaser.GameObjects.Image; shadow: Phaser.GameObjects.Image; label: Phaser.GameObjects.Text; bubble: Phaser.GameObjects.Image; frame: number }
+interface WaterView { img: Phaser.GameObjects.Image; x: number; y: number; deep: boolean }
 
 export class IslandScene extends Phaser.Scene {
-  private water: { img: Phaser.GameObjects.Image; x: number; y: number; deep: boolean }[] = [];
+  private water = new Map<string, WaterView>();
   private foam: Phaser.GameObjects.Image[] = [];
   private landTiles: { img: Phaser.GameObjects.Image; x: number; y: number }[] = [];
   private nodeViews = new Map<string, { n: ResourceNode; img: Phaser.GameObjects.Image }>();
-  private boulders: { img: Phaser.GameObjects.Image; x: number; y: number }[] = [];
+  private buildingViews = new Map<BuildingKind, Phaser.GameObjects.Image>();
   private chars: CharView[] = [];
   private fire!: Phaser.GameObjects.Image;
   private glow!: Phaser.GameObjects.Image;
-  private hut!: Phaser.GameObjects.Image;
   private ring!: Phaser.GameObjects.Image;
   private night!: Phaser.GameObjects.Rectangle;
   private rain!: Phaser.GameObjects.Particles.ParticleEmitter;
   private rainZone = new Phaser.Geom.Rectangle(0, 0, 100, 100);
   private lastExplored = -1;
+  private lastDrought = false;
   private cineTimer = 0;
   private cineIndex = 0;
   private wasCinematic = false;
@@ -48,45 +50,29 @@ export class IslandScene extends Phaser.Scene {
   create() {
     makeTextures(this);
     const sim = app.sim;
-    const v = (x: number, y: number) => (x * 7 + y * 13) % 3;
 
     for (let y = -6; y < SIZE + 6; y++) for (let x = -6; x < SIZE + 6; x++) {
       const t = sim.tiles[y]?.[x] ?? 'deep';
-      const p = iso(x, y);
-      if (isLand(t)) {
-        const img = this.add.image(p.x, p.y, `${t}${v(x, y)}`).setOrigin(0.5, 0).setDepth(p.y);
-        this.landTiles.push({ img, x, y });
-      } else {
-        const img = this.add.image(p.x, p.y + SIDE - 1, `${t}${v(x, y)}`).setOrigin(0.5, 0).setDepth(p.y - 1000);
-        this.water.push({ img, x, y, deep: t === 'deep' });
-        if (t === 'shallow' && [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => isLand(sim.tiles[y + dy]?.[x + dx])))
-          this.foam.push(this.add.image(p.x, p.y + SIDE - 1, 'foam').setOrigin(0.5, 0).setDepth(p.y - 999).setData('ph', x + y));
+      if (isLand(t)) this.addLand(x, y, t);
+      else {
+        const p = iso(x, y);
+        const img = this.add.image(p.x, p.y + SIDE - 1, `${t}${variant(x, y)}`).setOrigin(0.5, 0).setDepth(p.y - 1000);
+        this.water.set(`${x},${y}`, { img, x, y, deep: t === 'deep' });
       }
     }
-    for (const n of sim.nodes) {
-      const p = iso(n.x, n.y);
-      const img = this.add.image(p.x, p.y + TH / 2 + 2, n.kind === 'bush' ? 'bush' : n.kind).setOrigin(0.5, 1).setDepth(OBJ + p.y);
-      this.nodeViews.set(n.id, { n, img });
-    }
-    for (const b of sim.boulders) {
-      const p = iso(b.x, b.y);
-      this.boulders.push({ img: this.add.image(p.x, p.y + TH / 2 + 2, 'boulder').setOrigin(0.5, 1).setDepth(OBJ + p.y), x: b.x, y: b.y });
-    }
+    this.buildFoam();
+    for (const n of sim.nodes) this.addNode(n);
     const cp = iso(sim.camp.x, sim.camp.y);
     this.fire = this.add.image(cp.x, cp.y + TH / 2 + 2, 'fire0').setOrigin(0.5, 1).setDepth(OBJ + cp.y);
-    const hp = iso(sim.shelterSpot.x, sim.shelterSpot.y);
-    this.hut = this.add.image(hp.x, hp.y + TH / 2 + 3, 'hut').setOrigin(0.5, 1).setDepth(OBJ + hp.y).setVisible(false);
+    for (const b of sim.buildings) {
+      const p = iso(b.spot.x, b.spot.y);
+      const img = this.add.image(p.x, p.y + TH / 2 + (b.kind === 'dock' ? 8 : 3), b.kind === 'shelter' ? 'hut' : b.kind)
+        .setOrigin(0.5, 1).setDepth(OBJ + p.y).setVisible(false);
+      this.buildingViews.set(b.kind, img);
+    }
 
     this.ring = this.add.image(0, 0, 'ring').setDepth(OBJ - 1).setVisible(false);
-    for (const c of sim.chars) {
-      const shadow = this.add.image(0, 0, 'shadow');
-      const spr = this.add.image(0, 0, `c_${c.id}_0`).setOrigin(0.5, 1).setInteractive({ useHandCursor: true });
-      spr.on('pointerup', (ptr: Phaser.Input.Pointer) => { if (ptr.getDistance() < 8) { app.selected = c.id; app.follow = true; } });
-      const label = this.add.text(0, 0, c.name, { fontFamily: 'JetBrains Mono, monospace', fontSize: '7px', color: '#ffffff', stroke: '#10161c', strokeThickness: 2 })
-        .setOrigin(0.5, 1).setResolution(4);
-      const bubble = this.add.image(0, 0, 'b_chat').setOrigin(0.5, 1).setVisible(false);
-      this.chars.push({ c, spr, shadow, label, bubble, frame: 0 });
-    }
+    for (const c of sim.chars) this.addChar(c);
 
     // night: one huge multiply rect in world space so camera zoom never uncovers an edge
     this.night = this.add.rectangle(0, SIZE * TH / 2, 20000, 20000, 0xffffff).setBlendMode(Phaser.BlendModes.MULTIPLY).setDepth(1e7);
@@ -121,34 +107,82 @@ export class IslandScene extends Phaser.Scene {
     });
   }
 
+  private addLand(x: number, y: number, t: Tile) {
+    const p = iso(x, y);
+    const img = this.add.image(p.x, p.y, `${t}${variant(x, y)}`).setOrigin(0.5, 0).setDepth(p.y);
+    this.landTiles.push({ img, x, y });
+    return img;
+  }
+
+  private addNode(n: ResourceNode) {
+    const p = iso(n.x, n.y);
+    const img = this.add.image(p.x, p.y + TH / 2 + 2, nodeKey(n)).setOrigin(0.5, 1).setDepth(OBJ + p.y);
+    this.nodeViews.set(n.id, { n, img });
+    return img;
+  }
+
+  private addChar(c: Character) {
+    const shadow = this.add.image(0, 0, 'shadow');
+    const spr = this.add.image(0, 0, `c_${c.id}_0`).setOrigin(0.5, 1).setInteractive({ useHandCursor: true });
+    spr.on('pointerup', (ptr: Phaser.Input.Pointer) => { if (ptr.getDistance() < 8) { app.selected = c.id; app.follow = true; } });
+    const label = this.add.text(0, 0, c.name, { fontFamily: 'JetBrains Mono, monospace', fontSize: '7px', color: '#ffffff', stroke: '#10161c', strokeThickness: 2 })
+      .setOrigin(0.5, 1).setResolution(4);
+    const bubble = this.add.image(0, 0, 'b_chat').setOrigin(0.5, 1).setVisible(false);
+    const v = { c, spr, shadow, label, bubble, frame: 0 };
+    this.chars.push(v);
+    return v;
+  }
+
+  private buildFoam() {
+    this.foam.forEach(f => f.destroy());
+    this.foam = [];
+    const tiles = app.sim.tiles;
+    for (const w of this.water.values()) {
+      if (tiles[w.y]?.[w.x] !== 'shallow' || ![[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => isLand(tiles[w.y + dy]?.[w.x + dx]))) continue;
+      const p = iso(w.x, w.y);
+      this.foam.push(this.add.image(p.x, p.y + SIDE - 1, 'foam').setOrigin(0.5, 0).setDepth(p.y - 999).setData('ph', w.x + w.y));
+    }
+  }
+
   update(time: number, delta: number) {
     const sim = app.sim;
     sim.update(delta);
+    for (const c of sim.chars) if (!this.chars.some(v => v.c === c)) this.addChar(c);
+    for (const n of sim.nodes) if (!this.nodeViews.has(n.id)) {
+      const img = this.addNode(n).setAlpha(0);
+      this.tweens.add({ targets: img, alpha: 1, delay: 900, duration: 500 });
+    }
     this.drainFx();
     const cam = this.cameras.main;
 
     // water shimmer + foam
     const tt = time / 1000;
-    for (const w of this.water) {
+    for (const w of this.water.values()) {
       const s = (Math.sin(tt * 1.3 + w.x * 0.55 + w.y * 0.35) + Math.sin(tt * 0.7 - w.x * 0.3 + w.y * 0.6)) * 0.25 + 0.5;
       w.img.setTint(w.deep ? lerpColor(0x1a7f95, 0x26a3b5, s) : lerpColor(0x3fd0c9, 0x7be6d6, s));
     }
     for (const f of this.foam) f.setAlpha(0.25 + 0.35 * (0.5 + 0.5 * Math.sin(tt * 2 + f.getData('ph'))));
 
-    // fog of war
-    if (sim.exploredLand !== this.lastExplored) {
-      this.lastExplored = sim.exploredLand;
-      const fog = (img: Phaser.GameObjects.Image, x: number, y: number) => img.setTint(sim.isExplored(x, y) ? 0xffffff : 0x2b3440);
-      for (const l of this.landTiles) fog(l.img, l.x, l.y);
-      for (const b of this.boulders) fog(b.img, b.x, b.y);
+    // fog of war, drought colours
+    const drought = sim.hasEvent('drought');
+    if (sim.exploredLand !== this.lastExplored || drought !== this.lastDrought) {
+      this.lastExplored = sim.exploredLand; this.lastDrought = drought;
+      const fog = (img: Phaser.GameObjects.Image, x: number, y: number, dry = false) => img.setTint(!sim.isExplored(x, y) ? 0x2b3440 : dry ? 0xe8d48a : 0xffffff);
+      for (const l of this.landTiles) fog(l.img, l.x, l.y, drought && ['grass', 'forest'].includes(sim.tiles[l.y][l.x]));
       for (const { n, img } of this.nodeViews.values()) fog(img, n.x, n.y);
     }
     for (const { n, img } of this.nodeViews.values()) {
-      const key = n.kind === 'bush' ? (n.amount > 0 ? 'bush' : 'bush_empty') : n.amount > 0 ? n.kind : 'stump';
+      const key = nodeKey(n);
       if (img.texture.key !== key) img.setTexture(key);
     }
-    this.fire.setTexture(`fire${Math.floor(time / 140) % 3}`);
-    this.hut.setVisible(sim.shelter.built);
+    const dark = this.updateSky(time);
+    this.fire.setTexture(sim.fireLit ? `fire${Math.floor(time / 140) % 3}` : 'fire_out');
+    this.glow.setAlpha(Math.min(1, dark * 1.6) * (0.85 + 0.15 * Math.sin(time / 90))).setVisible(sim.fireLit && dark > 0.05);
+    for (const b of sim.buildings) {
+      const img = this.buildingViews.get(b.kind)!;
+      img.setVisible(b.built || b.progress > 0);
+      if (!b.built) img.setAlpha(0.35);
+    }
 
     // characters
     for (const v of this.chars) {
@@ -162,24 +196,28 @@ export class IslandScene extends Phaser.Scene {
       v.spr.setScale(1, c.bubble === 'sleep' ? 0.82 : 1);
       v.shadow.setPosition(p.x, fy).setDepth(OBJ + p.y + 0.4);
       v.label.setPosition(p.x, fy - 19 + hop).setDepth(1e7 + 3).setVisible(cam.zoom > 1.5 || app.selected === c.id);
-      v.bubble.setVisible(!!c.bubble).setPosition(p.x, fy - 28 + hop + Math.sin(time / 300)).setDepth(1e7 + 3);
+      v.bubble.setVisible(!!c.bubble && v.spr.alpha > 0.5).setPosition(p.x, fy - 28 + hop + Math.sin(time / 300)).setDepth(1e7 + 3);
       if (c.bubble) v.bubble.setTexture(`b_${c.bubble}`);
       if (app.selected === c.id) this.ring.setVisible(true).setPosition(p.x, fy).setAlpha(0.6 + 0.4 * Math.sin(time / 200));
     }
     if (!app.selected) this.ring.setVisible(false);
 
-    // day / night + weather
-    const storm = sim.hasEvent('storm');
-    let sky = skyAt(sim.hour);
-    if (storm) sky = lerpColor(sky, 0x5a6878, 0.55);
-    this.night.setFillStyle(sky);
-    const dark = 1 - (((sky >> 16) & 255) + ((sky >> 8) & 255) + (sky & 255)) / 765;
-    this.glow.setAlpha(Math.min(1, dark * 1.6) * (0.85 + 0.15 * Math.sin(time / 90))).setVisible(dark > 0.05);
     const view = cam.worldView;
     this.rainZone.setTo(view.x - 60, view.y - 40, view.width + 120, 20);
+    const storm = sim.hasEvent('storm');
     if (storm && !this.rain.emitting) this.rain.start(); else if (!storm && this.rain.emitting) this.rain.stop();
 
     this.updateCamera(delta);
+  }
+
+  /** Day/night multiply tint; returns darkness 0..1 for light sources. */
+  private updateSky(_time: number) {
+    const sim = app.sim;
+    let sky = skyAt(sim.hour);
+    if (sim.hasEvent('storm')) sky = lerpColor(sky, 0x5a6878, 0.55);
+    else if (sim.hasEvent('drought') && !sim.isNight) sky = lerpColor(sky, 0xffd9a0, 0.35);
+    this.night.setFillStyle(sky);
+    return 1 - (((sky >> 16) & 255) + ((sky >> 8) & 255) + (sky & 255)) / 765;
   }
 
   private updateCamera(delta: number) {
@@ -206,6 +244,12 @@ export class IslandScene extends Phaser.Scene {
     }
   }
 
+  /** Point the camera at a world event unless the viewer is following someone or recording a cinematic. */
+  private lookAt(x: number, y: number) {
+    if (app.cinematic || app.follow) return;
+    this.cameras.main.pan(x, y, 1400, 'Sine.easeInOut', true);
+  }
+
   private drainFx() {
     const sim = app.sim;
     for (const f of sim.fx.splice(0)) {
@@ -218,14 +262,65 @@ export class IslandScene extends Phaser.Scene {
       } else if (f.kind === 'storm') {
         this.cameras.main.shake(400, 0.004);
         this.cameras.main.flash(250, 220, 230, 255);
-      } else if (f.kind === 'shelter') {
+      } else if (f.kind === 'build') {
+        const img = this.buildingViews.get(f.id as BuildingKind)!;
         this.burst(p.x, p.y, 0xffe08a, 30);
-        this.hut.setVisible(true).setScale(0.2);
-        this.tweens.add({ targets: this.hut, scale: 1, duration: 700, ease: 'Back.easeOut' });
+        img.setVisible(true).setAlpha(1).setScale(0.2);
+        this.tweens.add({ targets: img, scale: 1, duration: 700, ease: 'Back.easeOut' });
+        this.lookAt(p.x, p.y);
       } else if (f.kind === 'tool' || f.kind === 'festival') {
         this.burst(p.x, p.y, f.kind === 'tool' ? 0x9ad7ff : 0xff8ab0, 24);
+      } else if (f.kind === 'expand') {
+        this.raise(f.tiles as { x: number; y: number; t: Tile }[]);
+        this.lookAt(p.x, p.y);
+      } else if (f.kind === 'arrival') {
+        this.boat(f.id!, f.at);
       }
     }
+  }
+
+  /** New land rises out of the sea tile by tile, starting at the sandbar. */
+  private raise(tiles: { x: number; y: number; t: Tile }[]) {
+    const sim = app.sim;
+    tiles.forEach((c, i) => {
+      const key = `${c.x},${c.y}`, w = this.water.get(key);
+      if (isLand(c.t)) {
+        w?.img.destroy(); this.water.delete(key);
+        const img = this.addLand(c.x, c.y, c.t);
+        const y = img.y;
+        img.setY(y + 14).setAlpha(0).setTint(sim.isExplored(c.x, c.y) ? 0xffffff : 0x2b3440);
+        this.tweens.add({ targets: img, y, alpha: 1, delay: i * 30, duration: 650, ease: 'Back.easeOut' });
+      } else if (w) {
+        w.deep = c.t === 'deep';
+        w.img.setTexture(`${c.t}${variant(c.x, c.y)}`);
+      }
+    });
+    this.buildFoam();
+    this.lastExplored = -1;
+    this.cameras.main.shake(900, 0.002);
+  }
+
+  /** A boat sails in from the open sea and drops off the newcomer. */
+  private boat(id: string, at: { x: number; y: number }) {
+    const v = this.chars.find(x => x.c.id === id);
+    if (!v) return;
+    const camp = app.sim.camp;
+    const d = Math.hypot(at.x - camp.x, at.y - camp.y) || 1;
+    const from = iso(at.x + ((at.x - camp.x) / d) * 8, at.y + ((at.y - camp.y) / d) * 8);
+    const to = iso(at.x, at.y);
+    const parts = [v.spr, v.label, v.shadow];
+    parts.forEach(o => o.setAlpha(0));
+    const boat = this.add.image(from.x, from.y + 8, 'boat').setOrigin(0.5, 1).setDepth(OBJ + to.y - 1).setFlipX(to.x < from.x);
+    this.tweens.add({
+      targets: boat, x: to.x, y: to.y + 10, duration: 2600, ease: 'Sine.easeOut',
+      onComplete: () => {
+        this.tweens.add({ targets: parts, alpha: 1, duration: 400 });
+        this.burst(to.x, to.y, 0xffffff, 10);
+        this.tweens.add({ targets: boat, x: from.x, y: from.y + 8, alpha: 0, delay: 2500, duration: 3000, onComplete: () => boat.destroy() });
+      },
+    });
+    this.tweens.add({ targets: boat, angle: { from: -3, to: 3 }, duration: 500, yoyo: true, repeat: 7 });
+    this.lookAt(to.x, to.y);
   }
 
   private burst(x: number, y: number, tint: number, n: number) {
@@ -233,4 +328,10 @@ export class IslandScene extends Phaser.Scene {
     e.explode(n);
     this.time.delayedCall(1200, () => e.destroy());
   }
+}
+
+function nodeKey(n: ResourceNode) {
+  if (n.kind === 'bush') return n.amount > 0 ? 'bush' : 'bush_empty';
+  if (n.kind === 'rock') return n.amount > 0 ? 'boulder' : 'pebbles';
+  return n.amount > 0 ? n.kind : 'stump';
 }
