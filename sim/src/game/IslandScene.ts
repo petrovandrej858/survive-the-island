@@ -146,9 +146,12 @@ export class IslandScene extends Phaser.Scene {
 
   update(time: number, delta: number) {
     const sim = app.sim;
-    sim.update(delta);
-    for (const c of sim.chars) if (!this.chars.some(v => v.c === c)) this.addChar(c);
-    for (const n of sim.nodes) if (!this.nodeViews.has(n.id)) {
+    app.advance(delta);
+    // views are matched by id: a sync from the server swaps in new objects for the same islanders
+    for (const c of sim.chars) { const v = this.chars.find(x => x.c.id === c.id); if (v) v.c = c; else this.addChar(c); }
+    for (const n of sim.nodes) {
+      const v = this.nodeViews.get(n.id);
+      if (v) { v.n = n; continue; }
       const img = this.addNode(n).setAlpha(0);
       this.tweens.add({ targets: img, alpha: 1, delay: 900, duration: 500 });
     }
@@ -186,7 +189,8 @@ export class IslandScene extends Phaser.Scene {
 
     // characters
     for (const v of this.chars) {
-      const { c } = v, p = iso(c.pos.x, c.pos.y);
+      const { c } = v, a = sim.acc, from = c.prev ?? c.pos;
+      const p = iso(from.x + (c.pos.x - from.x) * a, from.y + (c.pos.y - from.y) * a);
       const moving = c.plan?.phase === 'moving';
       const working = c.bubble === 'work';
       if (moving) v.frame = Math.floor(time / 170) % 2;

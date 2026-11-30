@@ -8,3 +8,18 @@ CREATE TABLE IF NOT EXISTS votes (
   PRIMARY KEY (round, voter)
 );
 CREATE INDEX IF NOT EXISTS votes_round_ip ON votes (round, ip_hash);
+
+-- The shared island: one row, advanced once a minute by the cron trigger.
+CREATE TABLE IF NOT EXISTS world (
+  id            INTEGER PRIMARY KEY CHECK (id = 1),
+  data          TEXT    NOT NULL,  -- Simulation.snapshot() as JSON
+  anchor_real   INTEGER NOT NULL,  -- real ms that maps to anchor_minute
+  anchor_minute INTEGER NOT NULL,  -- game minute at anchor_real; 3 game minutes per real second after it
+  round         INTEGER NOT NULL   -- vote round whose result was last applied
+);
+
+-- Options offered in each vote round, chosen from the island's state when the round is prepared.
+CREATE TABLE IF NOT EXISTS rounds (
+  round   INTEGER PRIMARY KEY,
+  options TEXT NOT NULL  -- JSON array of option ids
+);

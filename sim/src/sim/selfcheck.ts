@@ -76,3 +76,21 @@ const sane = (sim: Simulation) => {
   assert.throws(() => b.restore({ v: 0 } as never), /incompatible/);
   console.log('save ok', JSON.stringify(a.snapshot()).length, 'bytes');
 }
+
+// 5. Shared island: the server's copy (fromSnapshot) and a browser's copy (restore + predict) stay identical.
+{
+  const server = new Simulation(7);
+  server.trigger('newcomer'); run(server, 1);
+  const wire = JSON.stringify(server.snapshot());
+  const browser = new Simulation(7);
+  browser.restore(JSON.parse(wire));
+  const server2 = Simulation.fromSnapshot(JSON.parse(wire));
+  for (let i = 0; i < 180; i++) { browser.step(1); server2.step(1); }
+  assert.deepEqual(browser.snapshot(), server2.snapshot(), 'browser prediction diverged from server');
+  // fractional frames in update() only ever step whole minutes
+  const smooth = Simulation.fromSnapshot(JSON.parse(wire)), whole = Simulation.fromSnapshot(JSON.parse(wire));
+  for (let i = 0; i < 600; i++) smooth.update(16.7);
+  for (let i = 0; i < Math.floor(600 * 16.7 / 1000 * 3); i++) whole.step(1);
+  assert.deepEqual(smooth.snapshot(), whole.snapshot(), 'frame-based update diverged from whole-minute steps');
+  console.log('shared ok');
+}

@@ -10,3 +10,7 @@ ALLOWED_ORIGIN = "https://survive-theisland.netlify.app,http://localhost:5173,ht
 binding = "DB"
 database_name = "the-island-votes"
 database_id = "a349d5fb-baf2-4da5-95ca-d85ff2fef121"
+
+# Advance the shared island once a minute.
+[triggers]
+crons = ["* * * * *"]

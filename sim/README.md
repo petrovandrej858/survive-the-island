@@ -17,6 +17,7 @@ npm run build    # type-check + build into ../world (commit that folder; Netlify
   - `simulation.ts` needs, actions, fog of war, events, log
   - `votes.ts` vote rounds: simulated tallies by default; real shared votes when built with `VITE_VOTE_API` (see `../worker`)
 - Phase 2 mechanics: stone, buildings (shelter, workshop, dock, well), newcomers by boat, island expansion, drought, fever, campfire fuel
+- Shared island (default when built with `VITE_VOTE_API`): the server in `../worker` advances one island for everyone once a minute; each browser fetches it every minute and predicts in between with the same deterministic code, stepping whole game minutes locked to the real clock. `?local` opens a private island instead (saved in the browser, speed and event controls enabled).
 - `src/game/` — Phaser 3: procedurally drawn pixel textures, isometric renderer, day/night, weather, camera
 - `src/ui/` — React + Tailwind: HUD, islanders/vote/log sidebar, dev panel
 - `src/state.ts` — shared state read by Phaser every frame and by React 4x a second
