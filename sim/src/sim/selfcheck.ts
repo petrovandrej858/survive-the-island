@@ -1,22 +1,64 @@
-// Headless smoke test: run 5 in-game days and check the world stays sane.
+// Headless smoke test: run in-game days and check the world stays sane.
 import assert from 'node:assert/strict';
 import { Simulation } from './simulation.ts';
+import { VoteBoard } from './votes.ts';
+import { isLand } from './world.ts';
 
-const sim = new Simulation(7);
-const startExplored = sim.exploredPct;
-sim.trigger('shelter');
-for (let i = 0; i < 5 * 1440; i++) {
-  sim.step(1);
-  if (i === 2000) sim.trigger('storm');
+const run = (sim: Simulation, days: number, each?: (day: number) => void) => {
+  for (let i = 0; i < days * 1440; i++) { sim.step(1); if (i % 1440 === 0) each?.(i / 1440); }
+};
+const sane = (sim: Simulation) => {
+  for (const c of sim.chars) {
+    for (const [k, v] of Object.entries(c.needs)) assert.ok(Number.isFinite(v) && v >= 0 && v <= 100, `${c.name}.${k}=${v}`);
+    assert.ok(Number.isFinite(c.pos.x) && Number.isFinite(c.pos.y), `${c.name} position`);
+    assert.ok(isLand(sim.tiles[Math.round(c.pos.y)][Math.round(c.pos.x)]), `${c.name} is on land`);
+  }
+  for (const [k, v] of Object.entries(sim.stock)) assert.ok(v >= 0, `stock.${k}=${v}`);
+};
+
+// 1. Phase 1 loop: shelter + storm, 5 days.
+{
+  const sim = new Simulation(7);
+  const start = sim.exploredPct;
+  sim.trigger('shelter');
+  run(sim, 5, d => d === 1 && sim.trigger('storm'));
+  sane(sim);
+  for (const c of sim.chars) assert.ok(c.needs.health > 20, `${c.name} health ${c.needs.health.toFixed(0)}`);
+  assert.ok(sim.exploredPct > start + 0.2, `explored ${sim.exploredPct}`);
+  assert.ok(sim.log.some(l => l.kind === 'social'), 'someone socialized');
+  assert.ok(sim.built('shelter'), 'shelter built');
+  assert.ok(sim.stock.food < 150 && sim.stock.wood < 150, `economy not runaway: ${JSON.stringify(sim.stock)}`);
+  console.log('phase1 ok', sim.stock);
 }
-for (const c of sim.chars) {
-  for (const [k, v] of Object.entries(c.needs)) assert.ok(Number.isFinite(v) && v >= 0 && v <= 100, `${c.name}.${k}=${v}`);
-  assert.ok(Number.isFinite(c.pos.x) && Number.isFinite(c.pos.y), `${c.name} position`);
-  assert.ok(c.needs.health > 20, `${c.name} health ${c.needs.health.toFixed(0)}`);
+
+// 2. Phase 2: stone, every building, newcomers, expansion, drought, sickness.
+{
+  const sim = new Simulation(7);
+  sim.trigger('stone');
+  for (const k of ['shelter', 'workshop', 'dock', 'well'] as const) sim.trigger(k);
+  const land = sim.landCount;
+  sim.trigger('expand');
+  assert.ok(sim.landCount > land, 'island grew');
+  assert.ok(sim.fx.some(f => f.kind === 'expand' && f.tiles!.length > 10), 'expand fx');
+  sim.trigger('newcomer'); sim.trigger('newcomer');
+  assert.equal(sim.chars.length, 7);
+  run(sim, 8, d => { if (d === 2) sim.trigger('drought'); if (d === 3) sim.trigger('sickness'); if (d === 4) sim.trigger('expand'); });
+  sane(sim);
+  for (const k of ['shelter', 'workshop', 'dock', 'well'] as const) assert.ok(sim.built(k), `${k} built (stock ${JSON.stringify(sim.stock)})`);
+  assert.ok(sim.log.some(l => /tended to/.test(l.text)), 'healer cared for someone');
+  assert.ok(sim.log.some(l => /told .* a story/.test(l.text)), 'storyteller told a story');
+  assert.ok(sim.nodes.some(n => n.kind === 'rock' && n.amount < n.max) || sim.stock.stone > 0, 'stone gathered');
+  console.log('phase2 ok', sim.stock, 'expansions', sim.expansions, 'explored', sim.exploredPct.toFixed(2));
 }
-assert.ok(sim.exploredPct > startExplored + 0.2, `explored ${sim.exploredPct}`);
-assert.ok(sim.log.some(l => l.kind === 'social'), 'someone socialized');
-assert.ok(sim.shelter.built, 'shelter built');
-console.log('ok', { day: sim.day, explored: sim.exploredPct.toFixed(2), stock: sim.stock, shelter: sim.shelter.built,
-  needs: sim.chars.map(c => `${c.name}:${Object.values(c.needs).map(v => v.toFixed(0)).join('/')}`) });
-console.log(sim.log.slice(-15).map(l => l.text).join('\n'));
+
+// 3. Votes: rounds resolve daily and always offer valid options.
+{
+  const sim = new Simulation(3);
+  const votes = new VoteBoard(sim);
+  const seen = new Set<string>();
+  run(sim, 12, () => { assert.ok(votes.round.options.length >= 2, 'round has options'); votes.round.options.forEach(o => seen.add(o.id)); });
+  sane(sim);
+  assert.ok(votes.results.length >= 11, `rounds resolved: ${votes.results.length}`);
+  console.log('votes ok', votes.results.map(r => r.winner).join(' | '));
+  console.log(sim.chars.length, 'islanders', sim.stock);
+}

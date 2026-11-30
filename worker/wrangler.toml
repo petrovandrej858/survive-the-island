@@ -1,0 +1,13 @@
+name = "the-island-votes"
+main = "src/index.ts"
+compatibility_date = "2025-06-01"
+
+[vars]
+# Site allowed to call the API (CORS). Comma-separate several origins.
+ALLOWED_ORIGIN = "https://survive-theisland.netlify.app,http://localhost:5173,http://localhost:4173"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "the-island-votes"
+# Replace with the id printed by: npx wrangler d1 create the-island-votes
+database_id = "00000000-0000-0000-0000-000000000000"

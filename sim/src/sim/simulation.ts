@@ -1,7 +1,7 @@
 import { RuleBrain } from './brain.ts';
-import { createCharacters } from './characters.ts';
-import { SIZE, findPath, generateIsland, isLand, rng } from './world.ts';
-import type { Brain, Character, Decision, LogEntry, ResourceNode, Tile, Vec, WorldEvent } from './types.ts';
+import { CANDIDATES, createCharacter, createCharacters } from './characters.ts';
+import { SIZE, findFishSpots, findPath, generateIsland, isLand, planExpansion, rng } from './world.ts';
+import type { Brain, Building, BuildingKind, Character, Decision, LogEntry, ResourceNode, Tile, Vec, WorldEvent } from './types.ts';
 
 export const GAME_MIN_PER_SEC = 3; // at 1x: one in-game day = 8 real minutes
 const SPEED = 0.45;                // tiles per game minute
@@ -9,22 +9,33 @@ const CARRY = 6;
 const clamp = (v: number) => Math.max(0, Math.min(100, v));
 const dist = (a: Vec, b: Vec) => Math.hypot(a.x - b.x, a.y - b.y);
 
+export const BUILDINGS: Record<BuildingKind, { label: string; wood: number; stone: number; time: number; desc: string }> = {
+  shelter: { label: 'Shelter', wood: 25, stone: 0, time: 240, desc: 'Better sleep, storms hurt less.' },
+  workshop: { label: 'Workshop', wood: 15, stone: 15, time: 300, desc: 'Inventions succeed more often.' },
+  dock: { label: 'Dock', wood: 20, stone: 6, time: 240, desc: 'Fishing works much better.' },
+  well: { label: 'Well', wood: 5, stone: 20, time: 240, desc: 'Droughts lose their bite.' },
+};
+
 export type SimHook = (kind: 'hour' | 'day') => void;
-export type FxKind = 'crate' | 'storm' | 'festival' | 'shelter' | 'tool';
+export type FxKind = 'crate' | 'storm' | 'festival' | 'build' | 'tool' | 'expand' | 'arrival';
+export interface Fx { kind: FxKind; at: Vec; tiles?: Vec[]; id?: string }
+export type TriggerKind = 'storm' | 'festival' | 'crate' | 'explore_push' | 'drought' | 'sickness'
+  | 'stone' | 'newcomer' | 'expand' | 'shelter' | 'workshop' | 'dock' | 'well';
 
 export class Simulation {
   tiles: Tile[][];
   nodes: ResourceNode[];
-  boulders: Vec[];
   camp: Vec;
-  shelterSpot: Vec;
   fishSpots: Vec[];
+  buildings: Building[];
   chars: Character[];
   explored = new Uint8Array(SIZE * SIZE);
   landCount = 0;
   exploredLand = 0;
-  stock = { wood: 6, food: 8, tools: 0 };
-  shelter = { wanted: false, built: false, progress: 0 };
+  stock = { wood: 6, food: 8, stone: 0, tools: 0 };
+  unlocked = { stone: false };
+  fireLit = true;
+  expansions = 0;
   minutes = 6 * 60; // day 1, 06:00
   log: LogEntry[] = [];
   events: WorldEvent[] = [];
@@ -33,17 +44,22 @@ export class Simulation {
   rand: () => number;
   brain: Brain = new RuleBrain();
   hooks: SimHook[] = [];
-  fx: { kind: FxKind; at: Vec }[] = []; // one-shot visual cues, drained by the renderer
+  fx: Fx[] = []; // one-shot visual cues, drained by the renderer
   private milestone = 0;
 
   constructor(seed = 7) {
     const isl = generateIsland(seed);
     this.rand = rng(seed * 31 + 1);
-    this.tiles = isl.tiles; this.nodes = isl.nodes; this.boulders = isl.boulders;
+    this.tiles = isl.tiles; this.nodes = isl.nodes;
     this.camp = isl.camp; this.fishSpots = isl.fishSpots;
-    this.shelterSpot = { x: this.camp.x + 2, y: this.camp.y - 1 };
+    const c = this.camp;
+    const dock = [...this.fishSpots].sort((a, b) => dist(a, c) - dist(b, c))[0] ?? c;
+    this.buildings = ([['shelter', 2, -1], ['workshop', -2, 1], ['well', 1, 2]] as const)
+      .map(([kind, dx, dy]) => ({ kind, spot: { x: c.x + dx, y: c.y + dy }, progress: 0, built: false, wanted: false } as Building));
+    this.buildings.push({ kind: 'dock', spot: dock, progress: 0, built: false, wanted: false });
     for (const row of this.tiles) for (const t of row) if (isLand(t)) this.landCount++;
     this.chars = createCharacters(this.camp, this.rand);
+    this.milestone = 10; // no "% explored" lines for the starting clearing
     this.reveal(this.camp, 5);
     this.milestone = Math.floor(this.exploredPct * 10);
     this.say('Five strangers wake up on the beach of an unknown island.', 'event');
@@ -58,6 +74,8 @@ export class Simulation {
     return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
   }
   get exploredPct() { return this.exploredLand / this.landCount; }
+  building(k: BuildingKind) { return this.buildings.find(b => b.kind === k)!; }
+  built(k: BuildingKind) { return this.building(k).built; }
 
   update(realMs: number) {
     if (this.paused) return;
@@ -68,26 +86,40 @@ export class Simulation {
   step(dt: number) {
     const before = this.minutes;
     this.minutes += dt;
-    if (Math.floor(this.minutes / 60) !== Math.floor(before / 60)) this.hooks.forEach(h => h('hour'));
+    if (Math.floor(this.minutes / 60) !== Math.floor(before / 60)) {
+      if (Math.floor(this.hour) === 20) this.lightFire();
+      this.hooks.forEach(h => h('hour'));
+    }
     if (Math.floor(this.minutes / 1440) !== Math.floor(before / 1440)) {
       this.say(`Day ${this.day} begins.`, 'info');
       this.hooks.forEach(h => h('day'));
     }
     for (const ev of this.events) if (ev.until <= this.minutes) this.say(endText[ev.kind], 'event');
     this.events = this.events.filter(e => e.until > this.minutes);
-    for (const n of this.nodes) if (n.regrowAt !== null && n.regrowAt <= this.minutes) { n.amount = n.max; n.regrowAt = null; }
+    if (!this.hasEvent('drought'))
+      for (const n of this.nodes) if (n.regrowAt !== null && n.regrowAt <= this.minutes) { n.amount = n.max; n.regrowAt = null; }
     for (const c of this.chars) this.tickChar(c, dt);
+  }
+
+  /** The fire burns 3 wood a night. No wood: a cold, dark night. */
+  private lightFire() {
+    if (this.stock.wood >= 3) { this.stock.wood -= 3; this.fireLit = true; return; }
+    this.fireLit = false;
+    this.say('No wood for the fire tonight. A cold, dark night ahead.', 'warn');
+    for (const c of this.chars) { c.needs.morale = clamp(c.needs.morale - 8); this.remember(c, 'Spent a night without fire.'); }
   }
 
   // ---------- characters ----------
   private tickChar(c: Character, dt: number) {
     const n = c.needs, p = c.plan;
-    const working = !!p && p.phase === 'working' && ['gather_wood', 'gather_food', 'fish', 'build', 'tinker'].includes(p.action);
+    const working = !!p && p.phase === 'working' && ['gather_wood', 'gather_food', 'gather_stone', 'fish', 'build', 'tinker'].includes(p.action);
     const resting = !!p && p.phase === 'working' && p.action === 'rest';
-    n.hunger = clamp(n.hunger + dt * (working ? 0.085 : 0.06));
-    n.energy = clamp(n.energy + dt * (resting ? (this.shelter.built ? 0.5 : 0.35) : working ? -0.1 : -0.045));
+    const thirst = this.hasEvent('drought') && !this.built('well') ? 1.3 : 1;
+    n.hunger = clamp(n.hunger + dt * (working ? 0.085 : 0.06) * thirst);
+    n.energy = clamp(n.energy + dt * (resting ? (this.built('shelter') ? 0.5 : 0.35) : working ? -0.1 : -0.045));
     n.morale = clamp(n.morale + dt * ((50 - n.morale) * 0.0008
-      + (this.hasEvent('storm') && !(resting && this.shelter.built) ? -0.03 : 0)
+      + (this.hasEvent('storm') && !(resting && this.built('shelter')) ? -0.03 : 0)
+      + (thirst > 1 ? -0.01 : 0)
       + (this.hasEvent('festival') ? 0.04 : 0) - (n.hunger > 80 ? 0.02 : 0)));
     n.health = clamp(n.health + dt * (n.hunger > 85 ? -0.05 : n.energy < 5 ? -0.03 : 0.02));
 
@@ -124,8 +156,12 @@ export class Simulation {
     if (target && !path.length && dist(c.pos, target) > 0.6) { c.plan = { ...d, action: 'idle', path: [], phase: 'working', workLeft: 10 }; this.setActivity(c); return; }
     c.plan = { ...d, target, path, phase: path.length ? 'moving' : 'working', workLeft: workTime[d.action] };
     if (d.action === 'explore') this.say(`${c.name} heads out to explore the ${compass(this.camp, d.target!)}.`, 'info');
-    if (d.action === 'build' && this.shelter.progress === 0) {
-      this.stock.wood -= 25; this.say(`${c.name} starts building a shelter with 25 wood.`, 'event');
+    if (d.action === 'build') {
+      const b = this.building(d.targetId as BuildingKind), m = BUILDINGS[b.kind];
+      if (b.progress === 0) {
+        this.stock.wood -= m.wood; this.stock.stone -= m.stone; b.progress = 0.01; // mark paid
+        this.say(`${c.name} starts building the ${m.label.toLowerCase()}.`, 'event');
+      }
     }
     this.setActivity(c);
   }
@@ -153,22 +189,26 @@ export class Simulation {
     p.workLeft -= dt;
     if (p.workLeft > 0) return;
     const yieldBonus = () => (this.rand() < this.stock.tools * 0.1 ? 1 : 0);
+    const carried = () => c.inventory.wood + c.inventory.food + c.inventory.stone;
     switch (p.action) {
       case 'gather_wood':
-      case 'gather_food': {
+      case 'gather_food':
+      case 'gather_stone': {
         const node = this.nodes.find(x => x.id === p.targetId);
         if (!node || node.amount <= 0) return done();
-        node.amount--; if (node.amount <= 0) node.regrowAt = this.minutes + (node.kind === 'bush' ? 1440 : 2880);
+        node.amount--; if (node.amount <= 0) node.regrowAt = this.minutes + regrow[node.kind];
         const got = 1 + yieldBonus();
-        if (p.action === 'gather_wood') c.inventory.wood += got; else c.inventory.food += got;
-        if (c.inventory.wood + c.inventory.food < CARRY && node.amount > 0 && c.needs.energy > 25) { p.workLeft = workTime[p.action]; return; }
+        if (p.action === 'gather_wood') c.inventory.wood += got;
+        else if (p.action === 'gather_food') c.inventory.food += got;
+        else c.inventory.stone += got;
+        if (carried() < CARRY && node.amount > 0 && c.needs.energy > 25) { p.workLeft = workTime[p.action]; return; }
         return done();
       }
       case 'fish': {
-        const ok = this.rand() < (c.role === 'Hunter' ? 0.85 : 0.45);
+        const ok = this.rand() < (c.role === 'Hunter' ? 0.6 : 0.3) + (this.built('dock') ? 0.25 : 0);
         if (ok) c.inventory.food += 1 + yieldBonus();
         if (ok && this.rand() < 0.05) this.say(`${c.name} pulled a huge fish out of the surf!`, 'info');
-        if (c.inventory.food + c.inventory.wood < CARRY && c.needs.energy > 25 && !this.isNight) { p.workLeft = workTime.fish; return; }
+        if (carried() < CARRY && c.needs.energy > 25 && !this.isNight) { p.workLeft = workTime.fish; return; }
         return done();
       }
       case 'eat': {
@@ -178,18 +218,20 @@ export class Simulation {
         return done();
       }
       case 'deposit': {
-        const { wood, food } = c.inventory;
-        this.stock.wood += wood; this.stock.food += food; c.inventory = { wood: 0, food: 0 };
-        if (wood + food) this.say(`${c.name} stored ${[wood && `${wood} wood`, food && `${food} food`].filter(Boolean).join(' and ')} at camp.`, 'info');
+        const { wood, food, stone } = c.inventory;
+        this.stock.wood += wood; this.stock.food += food; this.stock.stone += stone; c.inventory = { wood: 0, food: 0, stone: 0 };
+        const parts = [wood && `${wood} wood`, food && `${food} food`, stone && `${stone} stone`].filter(Boolean);
+        if (parts.length) this.say(`${c.name} stored ${parts.join(' and ')} at camp.`, 'info');
         return done();
       }
       case 'build': {
-        this.shelter.progress += workTime.build;
-        if (this.shelter.progress >= 240) {
-          this.shelter.built = true;
-          this.say(`${c.name} finished the first shelter! Rest is better and storms hurt less.`, 'event');
-          this.fx.push({ kind: 'shelter', at: this.shelterSpot });
-          for (const o of this.chars) { o.needs.morale = clamp(o.needs.morale + 12); this.remember(o, 'Noah finished our first shelter.'); }
+        const b = this.building(p.targetId as BuildingKind), m = BUILDINGS[b.kind];
+        b.progress += workTime.build;
+        if (b.progress >= m.time) {
+          b.built = true;
+          this.say(`${c.name} finished the ${m.label.toLowerCase()}! ${m.desc}`, 'event');
+          this.fx.push({ kind: 'build', at: b.spot, id: b.kind });
+          for (const o of this.chars) { o.needs.morale = clamp(o.needs.morale + 10); this.remember(o, `${c.name} finished the ${m.label.toLowerCase()}.`); }
           return done();
         }
         if (!this.isNight) { p.workLeft = workTime.build; return; }
@@ -198,12 +240,24 @@ export class Simulation {
       case 'tinker': {
         if (this.stock.wood < 3) return done();
         this.stock.wood -= 3;
-        if (this.rand() < 0.6) {
+        if (this.rand() < (this.built('workshop') ? 0.9 : 0.5)) {
+          const tool = toolNames[this.stock.tools % toolNames.length];
           this.stock.tools++;
-          this.say(`${c.name} invented ${toolNames[(this.stock.tools - 1) % toolNames.length]}. Gathering gets easier.`, 'event');
+          this.say(`${c.name} invented ${tool}. Gathering gets easier.`, 'event');
           this.fx.push({ kind: 'tool', at: c.pos });
-          this.remember(c, `Made ${toolNames[(this.stock.tools - 1) % toolNames.length]}.`);
+          this.remember(c, `Made ${tool}.`);
         } else this.say(`${c.name}'s latest invention fell apart. Back to the drawing board.`, 'info');
+        return done();
+      }
+      case 'care': {
+        const o = this.chars.find(x => x.id === p.targetId);
+        if (o && dist(c.pos, o.pos) < 2.2) {
+          o.needs.health = clamp(o.needs.health + 30); o.needs.morale = clamp(o.needs.morale + 6);
+          c.relationships[o.id] = Math.min(100, (c.relationships[o.id] ?? 30) + 6);
+          o.relationships[c.id] = Math.min(100, (o.relationships[c.id] ?? 30) + 10);
+          this.say(`${c.name} tended to ${o.name}.`, 'social');
+          this.remember(o, `${c.name} took care of me.`);
+        }
         return done();
       }
       default: return done();
@@ -213,11 +267,14 @@ export class Simulation {
   private chat(a: Character, b: Character) {
     const mood = (a.needs.morale + b.needs.morale) / 2;
     const argue = mood < 35 && this.rand() < 0.35;
+    const story = a.role === 'Storyteller' || b.role === 'Storyteller';
     const delta = argue ? -8 : 5 + Math.round(this.rand() * 5);
-    a.relationships[b.id] = Math.max(-100, Math.min(100, a.relationships[b.id] + delta));
-    b.relationships[a.id] = Math.max(-100, Math.min(100, b.relationships[a.id] + delta));
-    for (const x of [a, b]) x.needs.morale = clamp(x.needs.morale + (argue ? -6 : 10));
+    a.relationships[b.id] = Math.max(-100, Math.min(100, (a.relationships[b.id] ?? 30) + delta));
+    b.relationships[a.id] = Math.max(-100, Math.min(100, (b.relationships[a.id] ?? 30) + delta));
+    for (const x of [a, b]) x.needs.morale = clamp(x.needs.morale + (argue ? -6 : story ? 18 : 10));
+    const teller = a.role === 'Storyteller' ? a : b;
     const line = argue ? `${a.name} and ${b.name} argued about ${pick(this.rand, topicsBad)}.`
+      : story ? `${teller.name} told ${teller === a ? b.name : a.name} a story about ${pick(this.rand, stories)}.`
       : `${a.name} and ${b.name} talked about ${pick(this.rand, topicsGood)}.`;
     this.say(line, 'social');
     this.remember(a, line); this.remember(b, line);
@@ -228,23 +285,26 @@ export class Simulation {
     if (!p) { c.activity = 'Thinking'; c.bubble = null; return; }
     const moving = p.phase === 'moving';
     const o = p.targetId ? this.chars.find(x => x.id === p.targetId) : undefined;
+    const bl = p.action === 'build' ? BUILDINGS[p.targetId as BuildingKind]?.label.toLowerCase() : '';
     const text: Record<string, [string, string]> = {
       gather_wood: ['Walking to the trees', 'Chopping wood'],
       gather_food: ['Heading to a berry bush', 'Picking berries'],
+      gather_stone: ['Heading to the rocks', 'Breaking stone'],
       fish: ['Walking to the shore', 'Fishing'],
       explore: [`Exploring the ${p.target ? compass(this.camp, p.target) : 'island'}`, 'Looking around'],
-      rest: ['Going to sleep', this.shelter.built ? 'Sleeping in the shelter' : 'Sleeping by the fire'],
+      rest: ['Going to sleep', this.built('shelter') ? 'Sleeping in the shelter' : 'Sleeping by the fire'],
       eat: ['Going to eat', 'Eating'],
       socialize: [`Going to see ${o?.name}`, `Chatting with ${o?.name}`],
       deposit: ['Carrying supplies to camp', 'Storing supplies'],
-      build: ['Going to the build site', 'Building the shelter'],
+      build: [`Going to build the ${bl}`, `Building the ${bl}`],
       tinker: ['Going to the workbench', 'Tinkering'],
+      care: [`Going to check on ${o?.name}`, `Tending to ${o?.name}`],
       wander: ['Wandering', 'Taking in the view'],
-      idle: ['Idle', 'Idle'],
+      idle: ['Idle', p.reason === 'arrived' ? 'Stepping off the boat' : 'Idle'],
     };
     c.activity = text[p.action][moving ? 0 : 1];
     c.bubble = moving ? null : p.action === 'rest' ? 'sleep' : p.action === 'socialize' ? 'chat'
-      : ['gather_wood', 'gather_food', 'fish', 'build', 'tinker'].includes(p.action) ? 'work' : null;
+      : ['gather_wood', 'gather_food', 'gather_stone', 'fish', 'build', 'tinker', 'care'].includes(p.action) ? 'work' : null;
   }
 
   // ---------- world queries used by brains ----------
@@ -277,6 +337,7 @@ export class Simulation {
   }
 
   fishSpot(from: Vec) {
+    if (this.built('dock')) return this.building('dock').spot;
     const known = this.fishSpots.filter(s => this.isExplored(s.x, s.y));
     known.sort((a, b) => dist(from, a) - dist(from, b));
     return known.length ? known[Math.floor(this.rand() * Math.min(4, known.length))] : null;
@@ -303,22 +364,30 @@ export class Simulation {
 
   restSpot(c: Character): Vec {
     const i = this.chars.indexOf(c);
-    const base = this.shelter.built ? this.shelterSpot : this.camp;
-    const off = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1]][i % 5];
+    const base = this.built('shelter') ? this.building('shelter').spot : this.camp;
+    const off = [[1, 1], [-1, 1], [1, -1], [-1, -1], [0, 1], [1, 0], [-1, 0], [0, -1]][i % 8];
     return { x: base.x + off[0], y: base.y + off[1] };
   }
 
   chatPartner(c: Character) {
-    const free = this.chars.filter(o => o !== c && !['rest', 'eat', 'socialize', 'build'].includes(o.plan?.action ?? ''));
+    const free = this.chars.filter(o => o !== c && !['rest', 'eat', 'socialize', 'build', 'care'].includes(o.plan?.action ?? ''));
     if (!free.length) return null;
-    free.sort((a, b) => (c.relationships[b.id] + this.rand() * 40) - (c.relationships[a.id] + this.rand() * 40));
+    const rel = (o: Character) => (c.relationships[o.id] ?? 30) + this.rand() * 40;
+    free.sort((a, b) => rel(b) - rel(a));
     return free[0];
   }
 
+  /** Next building the community asked for that a builder could work on now. */
+  nextBuild(): Building | null {
+    return this.buildings.find(b => b.wanted && !b.built &&
+      (b.progress > 0 || (this.stock.wood >= BUILDINGS[b.kind].wood && this.stock.stone >= BUILDINGS[b.kind].stone))) ?? null;
+  }
+
   hasEvent(k: WorldEvent['kind']) { return this.events.some(e => e.kind === k); }
+  get canExpand() { return planExpansion(this.tiles, this.camp, rng(this.expansions + 99), this.expansions) !== null; }
 
   // ---------- events / controls ----------
-  trigger(kind: 'storm' | 'festival' | 'crate' | 'explore_push' | 'shelter') {
+  trigger(kind: TriggerKind) {
     switch (kind) {
       case 'storm':
         this.events.push({ kind: 'storm', until: this.minutes + 180 });
@@ -326,6 +395,20 @@ export class Simulation {
         this.fx.push({ kind: 'storm', at: this.camp });
         for (const c of this.chars) { if (c.plan && c.plan.action !== 'rest') c.plan = null; this.remember(c, 'Survived a storm.'); }
         break;
+      case 'drought':
+        this.events.push({ kind: 'drought', until: this.minutes + 1440 });
+        this.say(this.built('well') ? 'A drought dries the island. The well keeps everyone going.'
+          : 'A drought dries the island. Berries stop growing and everyone gets hungry faster.', 'event');
+        break;
+      case 'sickness': {
+        const pool = this.chars.filter(c => c.role !== 'Healer');
+        const c = pick(this.rand, pool.length ? pool : this.chars);
+        c.needs.health = clamp(c.needs.health - 35); c.needs.morale = clamp(c.needs.morale - 10); c.needs.energy = clamp(c.needs.energy - 30);
+        c.plan = null;
+        this.say(`${c.name} caught a fever and needs rest.`, 'warn');
+        this.remember(c, 'Caught a fever.');
+        break;
+      }
       case 'festival':
         this.events.push({ kind: 'festival', until: this.minutes + 120 });
         this.say('The islanders gather around the fire for a celebration.', 'event');
@@ -343,11 +426,51 @@ export class Simulation {
         this.events.push({ kind: 'explore_push', until: this.minutes + 1440 });
         this.say('The islanders feel the pull of the unknown. Exploration is a priority today.', 'event');
         break;
-      case 'shelter':
-        this.shelter.wanted = true;
-        this.say('The islanders agree: it is time to build a shelter.', 'event');
+      case 'stone':
+        this.unlocked.stone = true;
+        this.say('Atlas shows everyone how to split rock. Stone can now be gathered.', 'event');
         break;
+      case 'newcomer': this.arrive(); break;
+      case 'expand': this.expand(); break;
+      default: {
+        const b = this.building(kind);
+        b.wanted = true;
+        const m = BUILDINGS[kind];
+        this.say(`The islanders agree to build a ${m.label.toLowerCase()} (${m.wood} wood${m.stone ? `, ${m.stone} stone` : ''}).`, 'event');
+      }
     }
+  }
+
+  arrive() {
+    const s = CANDIDATES.find(x => !this.chars.some(c => c.id === x.id));
+    if (!s) return;
+    // land on a known beach if there is one, else the closest beach (which then gets discovered)
+    const known = this.fishSpots.filter(p => this.isExplored(p.x, p.y));
+    const beach = (known.length ? known : this.fishSpots).sort((a, b) => dist(a, this.camp) - dist(b, this.camp));
+    const at = beach.length ? beach[Math.floor(this.rand() * Math.min(5, beach.length))] : this.camp;
+    this.reveal(at, 2.5);
+    const c = createCharacter(s, at, this.rand, this.chars);
+    c.plan = { action: 'idle', reason: 'arrived', path: [], phase: 'working', workLeft: 20 };
+    this.chars.push(c);
+    this.say(`A boat reaches the shore. ${c.name} the ${c.role.toLowerCase()} joins the island.`, 'event');
+    this.fx.push({ kind: 'arrival', at, id: c.id });
+    for (const o of this.chars) if (o !== c) this.remember(o, `${c.name} arrived by boat.`);
+  }
+
+  expand() {
+    const plan = planExpansion(this.tiles, this.camp, rng(this.expansions + 99), this.expansions);
+    if (!plan) { this.say('There is no more room for the island to grow.', 'warn'); return; }
+    this.expansions++;
+    for (const { x, y, t } of plan.changed) {
+      if (isLand(t) && !isLand(this.tiles[y][x])) { this.landCount++; this.exploredLand += this.explored[y * SIZE + x]; }
+      this.tiles[y][x] = t;
+    }
+    this.reveal(plan.center, 4.5); // everyone sees land rise out of the sea
+    this.nodes.push(...plan.nodes);
+    this.fishSpots = findFishSpots(this.tiles);
+    this.milestone = Math.floor(this.exploredPct * 10);
+    this.say(`The sea pulls back. New land rises to the ${compass(this.camp, plan.center)}!`, 'event');
+    this.fx.push({ kind: 'expand', at: plan.center, tiles: plan.changed });
   }
 
   say(text: string, kind: LogEntry['kind']) {
@@ -362,17 +485,20 @@ export class Simulation {
 }
 
 const workTime: Record<string, number> = {
-  gather_wood: 18, gather_food: 12, fish: 30, explore: 6, rest: 1e9, eat: 8,
-  socialize: 30, deposit: 4, build: 30, tinker: 90, wander: 10, idle: 10,
+  gather_wood: 18, gather_food: 12, gather_stone: 25, fish: 30, explore: 6, rest: 1e9, eat: 8,
+  socialize: 30, deposit: 4, build: 30, tinker: 90, care: 20, wander: 10, idle: 10,
 };
+const regrow: Record<ResourceNode['kind'], number> = { bush: 2160, tree: 4320, palm: 4320, rock: 5760 };
 const endText: Record<WorldEvent['kind'], string> = {
   storm: 'The storm passes. The air smells of salt and wet leaves.',
   festival: 'The celebration winds down.',
   explore_push: 'The urge to explore fades.',
+  drought: 'Rain returns. The island turns green again.',
 };
-const toolNames = ['a stone axe', 'a fishing spear', 'a woven basket', 'a wooden shovel', 'a rope pulley'];
+const toolNames = ['a stone axe', 'a fishing spear', 'a woven basket', 'a wooden shovel', 'a rope pulley', 'a clay pot', 'a sundial', 'a sled'];
 const topicsGood = ['home', 'the stars', 'how they got here', 'the best fishing spots', 'a strange sound in the forest', 'food they miss'];
 const topicsBad = ['who ate the last berries', 'whose turn it is to keep watch', 'wasting wood'];
+const stories = ['a sea monster', 'the island being alive', 'a lost city under the waves', 'the first fire', 'a sailor who never came home'];
 const pick = <T,>(r: () => number, a: T[]) => a[Math.floor(r() * a.length)];
 function compass(from: Vec, to: Vec) {
   const dx = to.x - from.x, dy = to.y - from.y;

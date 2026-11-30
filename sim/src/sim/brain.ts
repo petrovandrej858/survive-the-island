@@ -1,5 +1,5 @@
 import type { Brain, Character, Decision } from './types.ts';
-import type { Simulation } from './simulation.ts';
+import { BUILDINGS, type Simulation } from './simulation.ts';
 
 /**
  * Utility-scoring brain: every option gets a score from needs, personality,
@@ -8,7 +8,7 @@ import type { Simulation } from './simulation.ts';
  */
 export class RuleBrain implements Brain {
   decide(c: Character, sim: Simulation): Decision {
-    const n = c.needs, t = c.traits, carry = c.inventory.wood + c.inventory.food;
+    const n = c.needs, t = c.traits, carry = c.inventory.wood + c.inventory.food + c.inventory.stone;
     const food = c.inventory.food + sim.stock.food;
     const night = sim.isNight, storm = sim.hasEvent('storm');
     const jitter = () => sim.rand() * 12;
@@ -26,13 +26,24 @@ export class RuleBrain implements Brain {
 
     const work = 22 + t.diligence * 25 - (storm ? 25 : 0) - (night ? 30 : 0);
 
-    const woodNeed = sim.stock.wood < 40 ? 1 : 0.4;
+    // what the next planned building still lacks
+    const plan = sim.buildings.find(b => b.wanted && !b.built && b.progress === 0);
+    const lack = (k: 'wood' | 'stone') => plan ? Math.max(0, BUILDINGS[plan.kind][k] - sim.stock[k]) : 0;
+    const woodNeed = lack('wood') > 0 ? 1.3 : sim.stock.wood < 40 ? 1 : sim.stock.wood < 80 ? 0.3 : 0.05;
     opts.push([work * woodNeed * (c.role === 'Builder' ? 1.5 : 1) + jitter(), () => {
       const node = sim.nearestNode(c.pos, ['tree', 'palm']);
       return node && { action: 'gather_wood', target: { x: node.x, y: node.y }, targetId: node.id, reason: 'need wood' };
     }]);
 
-    const foodNeed = sim.stock.food < 12 ? 1.6 : sim.stock.food < 30 ? 1 : 0.4;
+    if (sim.unlocked.stone) {
+      const stoneNeed = lack('stone') > 0 ? 1.3 : sim.stock.stone < 20 ? 0.6 : 0.05;
+      opts.push([work * stoneNeed * (c.role === 'Builder' ? 1.3 : 1) + jitter(), () => {
+        const node = sim.nearestNode(c.pos, ['rock']);
+        return node && { action: 'gather_stone', target: { x: node.x, y: node.y }, targetId: node.id, reason: 'need stone' };
+      }]);
+    }
+
+    const foodNeed = sim.stock.food < 12 ? 1.6 : sim.stock.food < 30 ? 1 : sim.stock.food < 60 ? 0.4 : 0.05;
     opts.push([work * foodNeed * (c.role === 'Farmer' ? 1.5 : 1) + jitter(), () => {
       const node = sim.nearestNode(c.pos, ['bush']);
       return node && { action: 'gather_food', target: { x: node.x, y: node.y }, targetId: node.id, reason: 'need food' };
@@ -50,19 +61,24 @@ export class RuleBrain implements Brain {
       return target && { action: 'explore', target, reason: 'curious' };
     }]);
 
-    const social = (100 - n.morale) * 0.6 * (0.4 + t.sociability) + (sim.hasEvent('festival') ? 50 : 0);
+    const social = (100 - n.morale) * 0.6 * (0.4 + t.sociability) + (sim.hasEvent('festival') ? 50 : 0) + (c.role === 'Storyteller' ? 25 : 0);
     opts.push([social + jitter(), () => {
       const p = sim.chatPartner(c);
       return p && { action: 'socialize', targetId: p.id, reason: 'lonely' };
     }]);
 
-    if (c.role === 'Builder' && sim.shelter.wanted && !sim.shelter.built && (sim.shelter.progress > 0 || sim.stock.wood >= 25) && !night)
-      opts.push([95, () => ({ action: 'build', target: sim.shelterSpot, reason: 'the community asked for a shelter' })]);
+    const build = c.role === 'Builder' && !night ? sim.nextBuild() : null;
+    if (build) opts.push([95, () => ({ action: 'build', target: build.spot, targetId: build.kind, reason: 'the community voted for it' })]);
 
-    if (c.role === 'Inventor' && sim.stock.wood >= 8 && sim.stock.tools < 5 && !night)
+    if (c.role === 'Healer') {
+      const hurt = sim.chars.filter(o => o !== c && o.needs.health < 75).sort((a, b) => a.needs.health - b.needs.health)[0];
+      if (hurt) opts.push([(100 - hurt.needs.health) * 1.6 + jitter(), () => ({ action: 'care', target: sim.nearbyTile(hurt.pos, 1), targetId: hurt.id, reason: `${hurt.name} is unwell` })]);
+    }
+
+    if (c.role === 'Inventor' && sim.stock.wood >= 8 && sim.stock.tools < 8 && !night)
       opts.push([40 + t.curiosity * 20 + jitter(), () => ({ action: 'tinker', target: sim.camp, reason: 'has an idea' })]);
 
-    opts.push([8 + jitter(), () => ({ action: 'wander', target: sim.nearbyTile(c.pos, 4), reason: 'stretching legs' })]);
+    opts.push([16 + jitter(), () => ({ action: 'wander', target: sim.nearbyTile(c.pos, 4), reason: 'stretching legs' })]);
 
     opts.sort((a, b) => b[0] - a[0]);
     for (const [, make] of opts) { const d = make(); if (d) return d; }

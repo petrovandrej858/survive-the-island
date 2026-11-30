@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { app } from '../state.ts';
 import { game } from '../game/GameCanvas.tsx';
-import { SEEDS } from '../sim/characters.ts';
+import { ALL_SEEDS } from '../sim/characters.ts';
 import type { Character } from '../sim/types.ts';
 import { KIND } from './Hud.tsx';
 
@@ -45,7 +45,7 @@ function Portrait({ id, size = 36 }: { id: string; size?: number }) {
   if (!portraitCache[id] && game?.textures.exists(`c_${id}_0`)) {
     portraitCache[id] = (game.textures.get(`c_${id}_0`).getSourceImage() as HTMLCanvasElement).toDataURL();
   }
-  const shirt = SEEDS.find(s => s.id === id)!.look.shirt;
+  const shirt = ALL_SEEDS.find(s => s.id === id)!.look.shirt;
   return (
     <div className="grid shrink-0 place-items-center rounded-lg" style={{ width: size, height: size, background: `${shirt}26`, boxShadow: `inset 0 0 0 1px ${shirt}55` }}>
       {portraitCache[id] && <img src={portraitCache[id]} alt="" style={{ width: size * 0.6, imageRendering: 'pixelated' }} />}
@@ -158,14 +158,21 @@ const Section = ({ title, children }: { title: string; children: React.ReactNode
 // ---------- vote ----------
 function Vote() {
   const v = app.votes, r = v.round, mine = v.mine[v.roundKey];
-  const left = 1440 - (app.sim.minutes % 1440);
+  const left = v.live ? Math.max(0, (v.endsAt - Date.now()) / 60000) : 1440 - (app.sim.minutes % 1440);
+  if (v.live && !r.options.length) return <p className="text-xs text-dim">Connecting to the vote…</p>;
   return (
     <div className="flex flex-col gap-3">
-      <div className="rounded-lg border border-ember/30 bg-ember/10 px-3 py-2 text-[11px] leading-snug text-ember">
-        Prototype: other votes are simulated, not real visitors. Your vote is saved on this device only.
-      </div>
+      {v.live ? (
+        <div className="rounded-lg border border-lagoon/30 bg-lagoon/10 px-3 py-2 text-[11px] leading-snug text-lagoon">
+          Live: everyone visiting the island votes on the same question. One vote per device; you can change it until the round closes.
+        </div>
+      ) : (
+        <div className="rounded-lg border border-ember/30 bg-ember/10 px-3 py-2 text-[11px] leading-snug text-ember">
+          Prototype: other votes are simulated, not real visitors. Your vote is saved on this device only.
+        </div>
+      )}
       <div>
-        <div className="label">CLOSES IN {Math.floor(left / 60)}H {Math.floor(left % 60)}M (IN-GAME)</div>
+        <div className="label">CLOSES IN {Math.floor(left / 60)}H {Math.floor(left % 60)}M {v.live ? '(REAL TIME)' : '(IN-GAME)'}</div>
         <h2 className="mt-1 font-pixel text-lg leading-tight">{r.question}</h2>
       </div>
       {r.options.map(o => {
@@ -183,7 +190,7 @@ function Vote() {
           </button>
         );
       })}
-      <div className="label">{v.total} SIMULATED VOTES</div>
+      <div className="label">{v.total} {v.live ? 'VOTES' : 'SIMULATED VOTES'}</div>
       {v.results.length > 0 && (
         <div className="flex flex-col gap-1">
           <div className="label">PAST RESULTS</div>

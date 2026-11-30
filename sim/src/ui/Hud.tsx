@@ -1,8 +1,11 @@
 import { app } from '../state.ts';
+import { BUILDINGS } from '../sim/simulation.ts';
 
 export function Hud() {
   const s = app.sim;
-  const weather = s.hasEvent('storm') ? 'Storm' : s.hasEvent('festival') ? 'Festival' : s.isNight ? 'Clear night' : 'Clear';
+  const weather = s.hasEvent('storm') ? 'Storm' : s.hasEvent('drought') ? 'Drought' : s.hasEvent('festival') ? 'Festival' : s.isNight ? 'Clear night' : 'Clear';
+  const building = s.buildings.find(b => b.progress > 0 && !b.built);
+  const built = s.buildings.filter(b => b.built).map(b => BUILDINGS[b.kind].label);
   return (
     <div className="pointer-events-auto absolute left-4 top-4 flex max-w-[calc(100vw-2rem)] flex-col gap-2">
       <div className="panel px-4 py-3">
@@ -21,7 +24,13 @@ export function Hud() {
         <Stock k="WOOD" v={s.stock.wood} c="text-ember" />
         <Stock k="FOOD" v={s.stock.food} c="text-coral" />
         <Stock k="TOOLS" v={s.stock.tools} c="text-lagoon" />
-        <Stock k="SHELTER" v={s.shelter.built ? 'yes' : s.shelter.progress > 0 ? `${Math.round(s.shelter.progress / 2.4)}%` : s.shelter.wanted ? 'planned' : 'no'} c="text-bone" />
+        {(s.unlocked.stone || s.stock.stone > 0) && <Stock k="STONE" v={s.stock.stone} c="text-bone" />}
+        <Stock k="POP" v={s.chars.length} c="text-dusk" />
+      </div>
+      <div className="panel flex flex-wrap gap-x-3 px-4 py-2 font-mono text-xs">
+        <span className="label">BUILT</span>
+        <span className="text-bone/80">{built.length ? built.join(' · ') : 'nothing yet'}</span>
+        {building && <span className="text-ember">{BUILDINGS[building.kind].label} {Math.min(99, Math.round((building.progress / BUILDINGS[building.kind].time) * 100))}%</span>}
       </div>
     </div>
   );

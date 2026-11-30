@@ -1,8 +1,8 @@
 export type Tile = 'deep' | 'shallow' | 'sand' | 'grass' | 'forest' | 'rock';
-export type Role = 'Builder' | 'Explorer' | 'Hunter' | 'Farmer' | 'Inventor';
+export type Role = 'Builder' | 'Explorer' | 'Hunter' | 'Farmer' | 'Inventor' | 'Healer' | 'Storyteller';
 export type ActionType =
-  | 'idle' | 'wander' | 'gather_wood' | 'gather_food' | 'fish' | 'explore'
-  | 'rest' | 'eat' | 'socialize' | 'deposit' | 'build' | 'tinker';
+  | 'idle' | 'wander' | 'gather_wood' | 'gather_food' | 'gather_stone' | 'fish' | 'explore'
+  | 'rest' | 'eat' | 'socialize' | 'deposit' | 'build' | 'tinker' | 'care';
 
 export interface Vec { x: number; y: number }
 
@@ -20,7 +20,7 @@ export interface Needs {
   morale: number; // 0..100, 100 = happy
 }
 
-export interface Inventory { wood: number; food: number }
+export interface Inventory { wood: number; food: number; stone: number }
 
 export interface Decision {
   action: ActionType;
@@ -56,7 +56,7 @@ export interface Character {
 
 export interface ResourceNode {
   id: string;
-  kind: 'tree' | 'palm' | 'bush';
+  kind: 'tree' | 'palm' | 'bush' | 'rock';
   x: number; y: number;
   amount: number; max: number;
   regrowAt: number | null; // game minute
@@ -64,7 +64,10 @@ export interface ResourceNode {
 
 export interface LogEntry { t: number; text: string; kind: 'info' | 'social' | 'event' | 'vote' | 'warn' }
 
-export interface WorldEvent { kind: 'storm' | 'festival' | 'explore_push'; until: number }
+export interface WorldEvent { kind: 'storm' | 'festival' | 'explore_push' | 'drought'; until: number }
+
+export type BuildingKind = 'shelter' | 'workshop' | 'dock' | 'well';
+export interface Building { kind: BuildingKind; spot: Vec; progress: number; built: boolean; wanted: boolean }
 
 /** Anything that can pick a character's next action. Rule-based today, LLM later. */
 export interface Brain {
