@@ -112,6 +112,7 @@ export const app = {
   cinematic: false,
   hideUI: false,
   reel: false,
+  labels: true, // names over islanders; off for clean recordings
   dev: params.has('dev'),
   /** Called every frame by the renderer. */
   advance(realMs: number) {

@@ -49,6 +49,7 @@ export class IslandScene extends Phaser.Scene {
 
   create() {
     makeTextures(this);
+    if (app.dev) (globalThis as { islandScene?: unknown }).islandScene = this; // scripted camera for recordings
     const sim = app.sim;
 
     for (let y = -6; y < SIZE + 6; y++) for (let x = -6; x < SIZE + 6; x++) {
@@ -199,7 +200,7 @@ export class IslandScene extends Phaser.Scene {
       v.spr.setTexture(`c_${c.id}_${moving ? v.frame : 0}`).setPosition(p.x, fy + hop).setFlipX(c.facing < 0).setDepth(OBJ + p.y + 0.5);
       v.spr.setScale(1, c.bubble === 'sleep' ? 0.82 : 1);
       v.shadow.setPosition(p.x, fy).setDepth(OBJ + p.y + 0.4);
-      v.label.setPosition(p.x, fy - 19 + hop).setDepth(1e7 + 3).setVisible(cam.zoom > 1.5 || app.selected === c.id);
+      v.label.setPosition(p.x, fy - 19 + hop).setDepth(1e7 + 3).setVisible(app.labels && (cam.zoom > 1.5 || app.selected === c.id));
       v.bubble.setVisible(!!c.bubble && v.spr.alpha > 0.5).setPosition(p.x, fy - 28 + hop + Math.sin(time / 300)).setDepth(1e7 + 3);
       if (c.bubble) v.bubble.setTexture(`b_${c.bubble}`);
       if (app.selected === c.id) this.ring.setVisible(true).setPosition(p.x, fy).setAlpha(0.6 + 0.4 * Math.sin(time / 200));
