@@ -3,6 +3,7 @@ import { CANDIDATES, createCharacter, createCharacters } from './characters.ts';
 import { SIZE, findFishSpots, findPath, generateIsland, isLand, planExpansion, rng } from './world.ts';
 import type { Brain, Building, BuildingKind, Character, Decision, LogEntry, ResourceNode, Tile, Vec, WorldEvent } from './types.ts';
 
+const SAVE_VERSION = 1;
 export const GAME_MIN_PER_SEC = 3; // at 1x: one in-game day = 8 real minutes
 const SPEED = 0.45;                // tiles per game minute
 const CARRY = 6;
@@ -41,7 +42,7 @@ export class Simulation {
   events: WorldEvent[] = [];
   paused = false;
   speed = 1;
-  rand: () => number;
+  rand: ReturnType<typeof rng>;
   brain: Brain = new RuleBrain();
   hooks: SimHook[] = [];
   fx: Fx[] = []; // one-shot visual cues, drained by the renderer
@@ -63,6 +64,20 @@ export class Simulation {
     this.reveal(this.camp, 5);
     this.milestone = Math.floor(this.exploredPct * 10);
     this.say('Five strangers wake up on the beach of an unknown island.', 'event');
+  }
+
+  // ---------- save / load ----------
+  /** Plain JSON of the whole world. Functions, hooks and pending visual cues are not saved. */
+  snapshot() {
+    const { brain: _b, hooks: _h, fx: _f, rand, paused: _p, speed: _s, explored, ...rest } = this;
+    return { v: SAVE_VERSION, ...rest, explored: Array.from(explored), rngState: rand.state };
+  }
+  restore(d: ReturnType<Simulation['snapshot']>) {
+    if (d?.v !== SAVE_VERSION) throw new Error('incompatible save');
+    const { v: _v, rngState, explored, ...rest } = d;
+    Object.assign(this, rest);
+    this.explored = Uint8Array.from(explored);
+    this.rand = rng(rngState);
   }
 
   // ---------- time ----------

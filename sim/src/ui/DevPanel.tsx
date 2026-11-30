@@ -1,4 +1,5 @@
-import { app } from '../state.ts';
+import { app, resetWorld } from '../state.ts';
+import { toggleReel } from '../App.tsx';
 
 const Btn = ({ on, children, onClick }: { on?: boolean; children: React.ReactNode; onClick: () => void }) => (
   <button onClick={onClick} className={`rounded-lg border px-2.5 py-1.5 font-mono text-[11px] transition-colors ${on ? 'border-lagoon/60 bg-lagoon/15 text-lagoon' : 'border-line text-bone/80 hover:border-white/25'}`}>{children}</button>
@@ -27,6 +28,7 @@ export function DevPanel() {
         <Btn onClick={() => s.trigger('stone')}>Unlock stone</Btn>
         <Btn onClick={() => s.buildings.forEach(b => b.wanted || s.trigger(b.kind))}>Plan all buildings</Btn>
         <Btn onClick={() => app.votes.resolve()}>Close vote</Btn>
+        <Btn onClick={() => confirm('Delete this island and start over?') && resetWorld()}>New island</Btn>
         <Btn onClick={() => (s.minutes += 360)}>+6h</Btn>
       </Row>
       <Row label="RESOURCES">
@@ -44,6 +46,7 @@ export function DevPanel() {
       <Row label="RECORDING">
         <Btn on={app.cinematic} onClick={() => (app.cinematic = !app.cinematic)}>Cinematic (C)</Btn>
         <Btn onClick={() => (app.hideUI = true)}>Hide UI (H)</Btn>
+        <Btn on={app.reel} onClick={toggleReel}>Reel 9:16 (R)</Btn>
       </Row>
     </div>
   );
